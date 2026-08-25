@@ -7,37 +7,24 @@ const path = require('path');
 require('dotenv').config();
 
 const User = require('./models/User');
+const Agent = require('./models/Agent'); // Dedicated Agent Model
 const Property = require('./models/Property');
 const Booking = require('./models/Booking');
 
-// --- NEWSLETTER SCHEMA & MODEL ---
-const newsletterSchema = new mongoose.Schema({
-  email: { type: String, required: true, unique: true },
-  createdAt: { type: Date, default: Date.now }
-});
-const Newsletter = mongoose.model('Newsletter', newsletterSchema);
-
 const app = express();
-
 app.use(express.json());
 app.use(cors());
 
-// Static folder for serving uploaded images
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
-// Multer Storage Configuration
+// Storage setup
 const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, 'uploads/');
-  },
-  filename: (req, file, cb) => {
-    cb(null, Date.now() + path.extname(file.originalname));
-  }
+  destination: (req, file, cb) => cb(null, 'uploads/'),
+  filename: (req, file, cb) => cb(null, Date.now() + path.extname(file.originalname))
 });
-
 const upload = multer({ storage: storage });
 
-// Admin Direct Creator / Updater Function
+// Admin Creator (Stores ONLY in users collection)
 const createAdminDirectly = async () => {
   try {
     const existingAdmin = await User.findOne({ email: "admin@gmail.com" });
@@ -47,7 +34,6 @@ const createAdminDirectly = async () => {
       existingAdmin.password = hashedPassword;
       existingAdmin.role = "admin";
       await existingAdmin.save();
-      console.log("🟢Admin account updated successfully!");
     } else {
       const newAdmin = new User({
         name: "Admin",
@@ -56,42 +42,38 @@ const createAdminDirectly = async () => {
         role: "admin"
       });
       await newAdmin.save();
-      console.log("🟢Default Admin created successfully!");
     }
   } catch (err) {
     console.log("Error creating admin:", err);
   }
 };
 
-// Default Agent Direct Creator / Updater Function
+// Agent Creator (Stores ONLY in agents collection)
 const createAgentDirectly = async () => {
   try {
-    const existingAgent = await User.findOne({ email: "kishapatoriya2007@gmail.com" });
+    const existingAgent = await Agent.findOne({ email: "kishapatoriya2007@gmail.com" });
+    const hashedPassword = await bcrypt.hash("kishan", 10);
     
     if (existingAgent) {
-      existingAgent.password = "kishan";
-      existingAgent.role = "agent";
+      existingAgent.password = hashedPassword;
       await existingAgent.save();
-      console.log("🟢Agent account updated successfully!");
     } else {
-      const newAgent = new User({
+      const newAgent = new Agent({
         name: "Kishan",
         email: "kishapatoriya2007@gmail.com",
-        password: "kishan",
+        password: hashedPassword,
         role: "agent"
       });
       await newAgent.save();
-      console.log("🟢Default Agent created successfully!");
     }
   } catch (err) {
-    console.log("Error creating agent:", err);
+    console.log("Error creating default agent:", err);
   }
 };
 
-// Database Connection & Initializations
 mongoose.connect(process.env.MONGO_URI)
   .then(() => {
-    console.log('MongoDB Connected Successfully to RUMH Database');
+    console.log('MongoDB Connected Successfully');
     createAdminDirectly();
     createAgentDirectly();
   })
@@ -102,194 +84,184 @@ mongoose.connect(process.env.MONGO_URI)
 // User Registration Route
 app.post('/api/auth/register', async (req, res) => {
   try {
-    const { name, email, password } = req.body;
-    
+    const { name, email, phone, password } = req.body;
     const existingUser = await User.findOne({ email });
-    if (existingUser) {
-      return res.status(400).json({ message: 'User already exists with this email!' });
-    }
+    if (existingUser) return res.status(400).json({ message: 'User already exists!' });
 
     const hashedPassword = await bcrypt.hash(password, 10);
-    const newUser = new User({
-      name,
-      email,
-      password: hashedPassword,
-      role: 'user'
+    const newUser = new User({ 
+      name, 
+      email, 
+      phone: phone || '', 
+      password: hashedPassword, 
+      role: 'user' 
     });
-
+    
     await newUser.save();
     res.status(201).json({ message: 'User registered successfully!' });
   } catch (err) {
-    console.error("Registration error:", err);
     res.status(500).json({ error: err.message });
   }
 });
 
-// User Login Route
+// User & Admin Login
 app.post('/api/auth/login', async (req, res) => {
   try {
     const { email, password } = req.body;
-
     const user = await User.findOne({ email });
-    if (!user) {
-      return res.status(400).json({ message: 'Invalid email or password!' });
-    }
+    if (!user) return res.status(400).json({ message: 'Invalid credentials!' });
 
     const isMatch = await bcrypt.compare(password, user.password);
-    if (!isMatch) {
-      return res.status(400).json({ message: 'Invalid email or password!' });
-    }
+    if (!isMatch) return res.status(400).json({ message: 'Invalid credentials!' });
 
-    res.status(200).json({
-      token: user._id,
-      role: user.role,
+    // Send name, email, role, and phone number in the login response
+    res.status(200).json({ 
+      token: user._id, 
+      role: user.role, 
       name: user.name,
-      message: 'Login successful'
+      email: user.email,
+      phone: user.phone || ''
     });
   } catch (err) {
-    console.error("Login error:", err);
     res.status(500).json({ error: err.message });
   }
 });
 
-// --- AGENT LOGIN ROUTE ---
+// --- AGENT AUTH ROUTES ---
+
+// New Agent Registration Endpoint (Stores in 'agents' collection)
+app.post('/api/agents/register', async (req, res) => {
+  try {
+    const { name, email, password, phone, designation } = req.body;
+    const existingAgent = await Agent.findOne({ email });
+    if (existingAgent) return res.status(400).json({ message: 'Agent already registered with this email!' });
+
+    const hashedPassword = await bcrypt.hash(password, 10);
+    const newAgent = new Agent({
+      name,
+      email,
+      password: hashedPassword,
+      phone: phone || '+91 98765 43210',
+      designation: designation || 'Senior Luxury Specialist'
+    });
+
+    await newAgent.save();
+    res.status(201).json({ message: 'Agent account created successfully! Please login.' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Agent Login Route (Checks 'agents' collection)
 app.post('/api/agents/login', async (req, res) => {
   try {
     const { email, password } = req.body;
-    
-    const agent = await User.findOne({ email });
-    
-    if (!agent) {
-      return res.status(401).json({ message: "Invalid email or password" });
-    }
+    const agent = await Agent.findOne({ email });
+    if (!agent) return res.status(401).json({ message: "Invalid email or password" });
 
-    let isMatch = false;
-    if (agent.password.startsWith('$2a$') || agent.password.startsWith('$2b$')) {
-      isMatch = await bcrypt.compare(password, agent.password);
-    } else {
-      isMatch = (agent.password === password);
-    }
-
-    if (!isMatch) {
-      return res.status(401).json({ message: "Invalid email or password" });
-    }
+    const isMatch = await bcrypt.compare(password, agent.password);
+    if (!isMatch) return res.status(401).json({ message: "Invalid email or password" });
 
     res.status(200).json({
       success: true,
-      token: agent._id || "agent_secure_token_" + Date.now(),
+      token: agent._id,
       name: agent.name,
       email: agent.email,
-      message: "Agent login successful"
+      role: 'agent'
     });
   } catch (err) {
-    console.error("Agent login error:", err);
     res.status(500).json({ error: err.message });
   }
 });
 
-// --- PROPERTY ROUTES ---
-
-// Get all properties route
+// Property & Booking Routes Remain standard
 app.get('/api/properties', async (req, res) => {
-  try {
-    const properties = await Property.find().sort({ createdAt: -1 });
-    res.status(200).json(properties);
-  } catch (err) {
-    console.error("Error fetching properties:", err);
-    res.status(500).json({ error: err.message });
-  }
+  const properties = await Property.find().sort({ createdAt: -1 });
+  res.status(200).json(properties);
 });
 
-// Property Creation Route with Strict Admin vs Agent Name Tagging
 app.post('/api/properties', upload.array('images', 5), async (req, res) => {
-  try {
-    const { title, price, location, beds, baths, sqft, description, agentEmail, agentName } = req.body;
-    
-    const imagePaths = req.files ? req.files.map(file => `/uploads/${file.filename}`) : [];
+  const { title, price, location, beds, baths, sqft, description, agentEmail, agentName } = req.body;
+  const imagePaths = req.files ? req.files.map(file => `/uploads/${file.filename}`) : [];
 
-    // Strict check: Agar email admin ki hai toh hamesha 'Admin' save hoga, warna agent ka naam
-    let finalAgentName = 'Admin';
-    if (agentEmail && agentEmail !== 'admin@gmail.com' && agentEmail !== 'admin@rumh.com') {
-      finalAgentName = agentName || 'Authorized Agent';
-    }
-
-    const newProperty = new Property({
-      title,
-      price,
-      location,
-      beds,
-      baths,
-      sqft,
-      description,
-      agentEmail: agentEmail || 'admin@gmail.com',
-      agentName: finalAgentName,
-      image: imagePaths[0] || '',
-      images: imagePaths
-    });
-
-    await newProperty.save();
-    res.status(201).json({ message: 'Property created successfully with multiple images', property: newProperty });
-  } catch (err) {
-    console.error("Error saving property:", err);
-    res.status(500).json({ error: err.message });
-  }
+  const newProperty = new Property({
+    title, price, location, beds, baths, sqft, description,
+    agentEmail: agentEmail || 'admin@gmail.com',
+    agentName: agentName || 'Admin',
+    image: imagePaths[0] || '',
+    images: imagePaths
+  });
+  await newProperty.save();
+  res.status(201).json({ message: 'Property created successfully', property: newProperty });
 });
 
-// UPDATE Property Route
-app.put('/api/properties/:id', async (req, res) => {
-  try {
-    const updatedProperty = await Property.findByIdAndUpdate(
-      req.params.id,
-      req.body,
-      { new: true }
-    );
-    if (!updatedProperty) {
-      return res.status(404).json({ message: 'Property not found' });
-    }
-    res.status(200).json({ message: 'Property updated successfully', property: updatedProperty });
-  } catch (err) {
-    console.error("Error updating property:", err);
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// DELETE Property Route
 app.delete('/api/properties/:id', async (req, res) => {
-  try {
-    const deletedProperty = await Property.findByIdAndDelete(req.params.id);
-    if (!deletedProperty) {
-      return res.status(404).json({ message: 'Property not found' });
-    }
-    res.status(200).json({ message: 'Property deleted successfully' });
-  } catch (err) {
-    console.error("Error deleting property:", err);
-    res.status(500).json({ error: err.message });
-  }
+  await Property.findByIdAndDelete(req.params.id);
+  res.status(200).json({ message: 'Property deleted' });
 });
-
-// --- BOOKING ROUTES ---
 
 app.post('/api/bookings', async (req, res) => {
-  try {
-    const newBooking = new Booking(req.body);
-    await newBooking.save();
-    res.status(201).json({ message: 'Viewing booked successfully', booking: newBooking });
-  } catch (err) {
-    console.error("Error booking viewing:", err);
-    res.status(500).json({ error: err.message });
-  }
+  const booking = new Booking(req.body);
+  await booking.save();
+  res.status(201).json({ message: 'Booked successfully', booking });
 });
 
 app.get('/api/bookings', async (req, res) => {
+  const bookings = await Booking.find().sort({ createdAt: -1 });
+  res.status(200).json(bookings);
+});
+// --- GET ALL AGENTS ---
+app.get('/api/agents', async (req, res) => {
   try {
-    const bookings = await Booking.find().sort({ createdAt: -1 });
-    res.status(200).json(bookings);
+    const agents = await Agent.find().sort({ createdAt: -1 });
+    res.status(200).json(agents);
   } catch (err) {
-    console.error("Error fetching bookings:", err);
     res.status(500).json({ error: err.message });
   }
 });
 
+// --- DELETE AGENT BY ID ---
+app.delete('/api/agents/:id', async (req, res) => {
+  try {
+    await Agent.findByIdAndDelete(req.params.id);
+    res.status(200).json({ message: 'Agent deleted successfully' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+// Register Agent with designation support
+app.post('/api/agents/register', async (req, res) => {
+  try {
+    const { name, email, password, phone, designation } = req.body;
+    const existingAgent = await Agent.findOne({ email });
+    if (existingAgent) return res.status(400).json({ message: 'Agent already registered!' });
+
+    const hashedPassword = await bcrypt.hash(password, 10);
+    const newAgent = new Agent({
+      name,
+      email,
+      password: hashedPassword,
+      phone: phone || '+91 98765 43210',
+      designation: designation || 'Senior Luxury Specialist'
+    });
+
+    await newAgent.save();
+    res.status(201).json({ message: 'Agent account created successfully!' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Update Agent Details (Profile update)
+app.put('/api/agents/:id', async (req, res) => {
+  try {
+    const updatedAgent = await Agent.findByIdAndUpdate(req.params.id, req.body, { new: true });
+    res.status(200).json(updatedAgent);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+// PUT Endpoint: Update Booking Status (e.g. 'Confirmed')
 app.put('/api/bookings/:id', async (req, res) => {
   try {
     const { status } = req.body;
@@ -298,52 +270,21 @@ app.put('/api/bookings/:id', async (req, res) => {
       { status },
       { new: true }
     );
-    res.status(200).json({ message: 'Booking status updated', booking: updatedBooking });
+    res.status(200).json({ message: 'Booking status updated successfully', booking: updatedBooking });
   } catch (err) {
-    console.error("Error updating booking status:", err);
     res.status(500).json({ error: err.message });
   }
 });
 
-// --- NEWSLETTER ROUTES ---
-
-app.post('/api/newsletter', async (req, res) => {
+// DELETE Endpoint: Remove Booking Completely when Cancelled
+app.delete('/api/bookings/:id', async (req, res) => {
   try {
-    const { email } = req.body;
-    const existing = await Newsletter.findOne({ email });
-    if (existing) {
-      return res.status(400).json({ message: 'This email is already subscribed!' });
-    }
-    const newSub = new Newsletter({ email });
-    await newSub.save();
-    res.status(201).json({ message: 'Subscribed successfully!' });
+    await Booking.findByIdAndDelete(req.params.id);
+    res.status(200).json({ message: 'Booking deleted successfully' });
   } catch (err) {
-    console.error("Newsletter subscription error:", err);
-    res.status(500).json({ message: 'Server error, please try again.' });
-  }
-});
-
-app.get('/api/newsletter', async (req, res) => {
-  try {
-    const subscribers = await Newsletter.find().sort({ createdAt: -1 });
-    res.status(200).json(subscribers);
-  } catch (err) {
-    console.error("Error fetching subscribers:", err);
-    res.status(500).json({ message: 'Server error' });
-  }
-});
-
-app.delete('/api/newsletter/:id', async (req, res) => {
-  try {
-    await Newsletter.findByIdAndDelete(req.params.id);
-    res.status(200).json({ message: 'Subscriber removed successfully' });
-  } catch (err) {
-    console.error("Error deleting subscriber:", err);
-    res.status(500).json({ message: 'Server error' });
+    res.status(500).json({ error: err.message });
   }
 });
 
 const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => {
-  console.log(`Server is running on port ${PORT}`);
-});
+app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
